@@ -1,0 +1,14 @@
+{
+  "name": "autolith-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Mobile-installable PWA client for an Autolith world server",
+  "scripts": {
+    "start": "autolith client -- node server.mjs",
+    "icons": "node tools/make-icons.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

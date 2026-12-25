@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="color-scheme" content="dark light">
+  <meta name="description" content="Mobile-ready web client for an Autolith world server">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Autolith">
+  <title>Autolith Web</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <button id="sidebar-toggle" class="icon-btn sidebar-toggle" aria-label="Toggle channel sidebar">☰</button>
+      <div class="brand" aria-label="Autolith">
+        <span class="brand-mark">A</span>
+        <span class="brand-name">Autolith</span>
+      </div>
+      <div id="top-status" class="top-status"></div>
+      <div class="top-actions">
+        <button id="btn-refresh" class="icon-btn" title="Refresh world catalogue" aria-label="Refresh">↻</button>
+        <button id="btn-world" class="btn subtle small" title="World server info and actions">World</button>
+        <button id="btn-theme" class="icon-btn" title="Toggle light and dark theme" aria-label="Toggle theme">◐</button>
+      </div>
+    </header>
+    <div class="shell">
+      <aside id="sidebar" class="sidebar" aria-label="Channels">
+        <div class="sidebar-top">
+          <div class="sidebar-actions">
+            <button id="btn-inbox" class="btn small">Inbox</button>
+            <button id="btn-new" class="btn small">New</button>
+            <button id="btn-open" class="btn small">Open…</button>
+          </div>
+          <input id="sidebar-filter" class="filter-input" type="search" placeholder="Filter channels…" autocomplete="off">
+        </div>
+        <div id="channel-list" class="channel-list"></div>
+      </aside>
+      <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+      <main class="main">
+        <section id="welcome" class="welcome">
+          <div class="welcome-card">
+            <div class="welcome-logo">A</div>
+            <h1>Autolith Web</h1>
+            <p>Connect to a running Autolith world server, follow conversations, answer approvals, manage facts and jobs, and install this app on your phone.</p>
+            <div class="welcome-actions">
+              <button id="welcome-inbox" class="btn primary">Open inbox</button>
+              <button id="welcome-open" class="btn">Open a channel</button>
+              <button id="welcome-new" class="btn">Start a channel</button>
+            </div>
+            <p id="welcome-status" class="muted"></p>
+          </div>
+        </section>
+        <section id="channel-view" class="channel-view hidden">
+          <header id="channel-header" class="channel-header"></header>
+          <div id="channel-toolbar" class="channel-toolbar"></div>
+          <details id="state-details" class="state-details">
+            <summary>State, plan, jobs and queue</summary>
+            <div id="state-details-body" class="state-details-body"></div>
+          </details>
+          <div id="interaction-panel" class="interaction-panel"></div>
+          <div class="transcript-wrap">
+            <div id="transcript-top" class="transcript-top"></div>
+            <div id="transcript" class="transcript" tabindex="0"></div>
+          </div>
+          <div class="composer-wrap">
+            <div id="activity-strip" class="activity-strip"></div>
+            <div id="attachment-list" class="attachment-list"></div>
+            <div id="completion-popup" class="completion-popup hidden"></div>
+            <div id="composer" class="composer">
+              <textarea id="composer-input" rows="1" placeholder="Message Autolith, or type a Lisp form such as (help)…" autocapitalize="sentences" autocomplete="off" spellcheck="true"></textarea>
+              <div class="composer-toolbar">
+                <button id="btn-attach" class="icon-btn small" title="Attach images" aria-label="Attach images">＋</button>
+                <input id="file-input" type="file" accept="image/*" multiple hidden>
+                <button id="btn-history" class="icon-btn small" title="Input history" aria-label="Input history">↺</button>
+                <button id="btn-complete" class="icon-btn small" title="Complete path or mention" aria-label="Complete">⌕</button>
+                <label class="toggle-chip"><input id="steer-toggle" type="checkbox"><span>Steer</span></label>
+                <label class="toggle-chip"><input id="queue-toggle" type="checkbox"><span>Queue</span></label>
+                <span class="spacer"></span>
+                <button id="btn-stop" class="btn danger small hidden" title="Interrupt the active turn">Stop</button>
+                <button id="btn-send" class="btn primary send-btn" title="Send (Ctrl/⌘+Enter)">Send</button>
+              </div>
+            </div>
+            <div id="composer-hint" class="composer-hint"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="modal-root" class="modal-root"></div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -78,3 +78,7 @@ tools/make-icons.mjs  Regenerates the PNG icons with Node
 - `start.sh` uses `autolith client -- node server.mjs`; if the world server is not running, `autolith client` asks the launcher to start it first.
 - The bridge keeps the same client protocol operation scope for its lifetime. If the world server restarts, reload the bridge; the UI shows a disconnected indicator if the stream closes.
 - Client-side evaluation of Lisp in the browser process is not negotiated; channel Lisp evaluation is still available through the composer and `:evaluate`.
+
+## License
+
+AGPL-3.0-or-later

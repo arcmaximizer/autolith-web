@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#0d1117">
+  <meta name="theme-color" content="#0a0c0b">
   <meta name="color-scheme" content="dark light">
   <meta name="description" content="Mobile-ready web client for an Autolith world server">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -58,37 +58,42 @@
           </div>
         </section>
         <section id="channel-view" class="channel-view hidden">
-          <header id="channel-header" class="channel-header"></header>
-          <div id="channel-toolbar" class="channel-toolbar"></div>
-          <details id="state-details" class="state-details">
-            <summary>State, plan, jobs and queue</summary>
-            <div id="state-details-body" class="state-details-body"></div>
-          </details>
-          <div id="interaction-panel" class="interaction-panel"></div>
-          <div class="transcript-wrap">
-            <div id="transcript-top" class="transcript-top"></div>
-            <div id="transcript" class="transcript" tabindex="0"></div>
-          </div>
-          <div class="composer-wrap">
-            <div id="activity-strip" class="activity-strip"></div>
-            <div id="attachment-list" class="attachment-list"></div>
-            <div id="completion-popup" class="completion-popup hidden"></div>
-            <div id="composer" class="composer">
-              <textarea id="composer-input" rows="1" placeholder="Message Autolith, or type a Lisp form such as (help)…" autocapitalize="sentences" autocomplete="off" spellcheck="true"></textarea>
-              <div class="composer-toolbar">
-                <button id="btn-attach" class="icon-btn small" title="Attach images" aria-label="Attach images">＋</button>
-                <input id="file-input" type="file" accept="image/*" multiple hidden>
-                <button id="btn-history" class="icon-btn small" title="Input history" aria-label="Input history">↺</button>
-                <button id="btn-complete" class="icon-btn small" title="Complete path or mention" aria-label="Complete">⌕</button>
-                <label class="toggle-chip"><input id="steer-toggle" type="checkbox"><span>Steer</span></label>
-                <label class="toggle-chip"><input id="queue-toggle" type="checkbox"><span>Queue</span></label>
-                <span class="spacer"></span>
-                <button id="btn-stop" class="btn danger small hidden" title="Interrupt the active turn">Stop</button>
-                <button id="btn-send" class="btn primary send-btn" title="Send (Ctrl/⌘+Enter)">Send</button>
-              </div>
+            <header id="channel-header" class="channel-header"></header>
+            <div id="channel-menu-panel" class="channel-menu-panel">
+              <div id="channel-toolbar" class="channel-toolbar"></div>
+              <details id="state-details" class="state-details">
+                <summary>State, plan, jobs and queue</summary>
+                <div id="state-details-body" class="state-details-body"></div>
+              </details>
             </div>
-            <div id="composer-hint" class="composer-hint"></div>
-          </div>
+            <div id="interaction-panel" class="interaction-panel"></div>
+            <div class="transcript-wrap">
+              <div id="transcript-top" class="transcript-top"></div>
+              <div id="transcript" class="transcript" tabindex="0"></div>
+            </div>
+            <div class="composer-wrap">
+              <div id="activity-strip" class="activity-strip"></div>
+              <div id="attachment-list" class="attachment-list"></div>
+              <div id="completion-popup" class="completion-popup hidden"></div>
+              <div id="composer" class="composer">
+                <textarea id="composer-input" rows="1" placeholder="Message Autolith, or type a Lisp form such as (help)…" autocapitalize="sentences" autocomplete="off" spellcheck="true"></textarea>
+                <div class="composer-toolbar">
+                  <button id="btn-composer-options" class="icon-btn small composer-options-toggle" type="button" title="More composer options" aria-label="More composer options" aria-expanded="false">⋯</button>
+                  <div id="composer-options" class="composer-options">
+                    <button id="btn-attach" class="icon-btn small" title="Attach images" aria-label="Attach images">＋</button>
+                    <button id="btn-history" class="icon-btn small" title="Input history" aria-label="Input history">↺</button>
+                    <button id="btn-complete" class="icon-btn small" title="Complete path or mention" aria-label="Complete">⌕</button>
+                    <label class="toggle-chip"><input id="steer-toggle" type="checkbox"><span>Steer</span></label>
+                    <label class="toggle-chip"><input id="queue-toggle" type="checkbox"><span>Queue</span></label>
+                  </div>
+                  <input id="file-input" type="file" accept="image/*" multiple hidden>
+                  <span class="spacer"></span>
+                  <button id="btn-stop" class="btn danger small hidden" title="Interrupt the active turn">Stop</button>
+                  <button id="btn-send" class="btn primary send-btn" title="Send (Ctrl/⌘+Enter)">Send</button>
+                </div>
+              </div>
+              <div id="composer-hint" class="composer-hint"></div>
+            </div>
         </section>
       </main>
     </div>

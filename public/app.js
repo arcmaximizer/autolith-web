@@ -2,6 +2,7 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 const COARSE_POINTER = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
 const UNIVERSAL_EPOCH_OFFSET = 2208988800;
+const HISTORY_MIN_RECORDS = 30;
 const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 function esc(value) {
@@ -102,6 +103,14 @@ const state = {
   dialog: null,
   interactionDetails: {},
   theme: localStorage.getItem('autolith.theme') || 'dark',
+    collapsedGroups: (() => {
+      try { return new Set(JSON.parse(localStorage.getItem('autolith.collapsedGroups') || '[]')); }
+      catch { return new Set(); }
+    })(),
+    collapsedChannels: (() => {
+      try { return new Set(JSON.parse(localStorage.getItem('autolith.collapsedChannels') || '[]')); }
+      catch { return new Set(); }
+    })(),
   openProgress: null,
   loadingOlder: false,
   forceBottomNext: true,
@@ -340,6 +349,55 @@ function roleLabel(role) {
   return value || 'Message';
 }
 
+function blockText(block) {
+  if (block === null || block === undefined) return '';
+  if (typeof block === 'string') return block;
+  if (typeof block === 'number' || typeof block === 'boolean') return String(block);
+  if (Array.isArray(block)) return block.map(blockText).join('');
+  if (typeof block === 'object') {
+    if (block.paragraph !== undefined) {
+      const text = blockText(block.paragraph);
+      if (text.trim()) return text;
+    }
+    if (Array.isArray(block.fields)) {
+      const lines = block.fields.map((field) => {
+        if (Array.isArray(field)) return field.map(blockText).join(': ');
+        return blockText(field);
+      }).filter((line) => line.trim());
+      if (lines.length) return lines.join('\n');
+    }
+    for (const key of ['text', 'content', 'markdown', 'code', 'body', 'message', 'value', 'label']) {
+      if (typeof block[key] === 'string' && block[key].trim()) return block[key];
+    }
+    if (Array.isArray(block.items)) {
+      const items = block.items.map(blockText).filter((item) => item.trim());
+      if (items.length) return items.join('\n');
+    }
+    if (Array.isArray(block.blocks)) {
+      const blocks = block.blocks.map(blockText).filter((part) => part.trim());
+      if (blocks.length) return blocks.join('\n');
+    }
+    if (Array.isArray(block.lines)) {
+      const lines = block.lines.map(blockText).filter((part) => part.trim());
+      if (lines.length) return lines.join('\n');
+    }
+  }
+  return '';
+}
+
+function recordDisplayText(data) {
+  const direct = data?.text;
+  if (typeof direct === 'string' && direct.trim()) return direct;
+  if (Array.isArray(data?.blocks)) {
+    const parts = data.blocks.map(blockText).filter((part) => part.trim());
+    if (parts.length) return parts.join('\n\n');
+  }
+  if (typeof data?.paragraph === 'string' && data.paragraph.trim()) return data.paragraph;
+  if (typeof data?.message === 'string' && data.message.trim()) return data.message;
+  if (typeof data?.error === 'string' && data.error.trim()) return data.error;
+  return typeof direct === 'string' ? direct : (direct === undefined || direct === null ? '' : String(direct));
+}
+
 function renderRecord(record, callMap) {
   const kind = record.kind;
   const data = record.data || {};
@@ -351,7 +409,8 @@ function renderRecord(record, callMap) {
   if (kind === 'message') {
     const role = K(data.role) || 'assistant';
     const format = K(data.format) || 'plain';
-    const text = String(data.text ?? '');
+    const text = recordDisplayText(data);
+    if (!text.trim()) return '';
     const delivery = K(data.delivery);
     const metaParts = [];
     if (delivery) {
@@ -376,18 +435,27 @@ function renderRecord(record, callMap) {
   }
 
   if (kind === 'thought') {
-    return `<details class="record thought" data-key="${keyAttr}"><summary><span class="rec-label">Thought</span>${timeHtml}</summary><div class="thought-body plain-text">${esc(data.text ?? '')}</div></details>`;
+    const text = recordDisplayText(data);
+    if (!text.trim()) return '';
+    return `<details class="record thought" data-key="${keyAttr}"><summary><span class="rec-label">Thought</span>${timeHtml}</summary><div class="thought-body plain-text">${esc(text)}</div></details>`;
   }
 
   if (kind === 'compaction') {
-    return `<div class="record notice level-info"><div class="notice-label">Compaction</div><div class="plain-text">${esc(data.text ?? '')}</div></div>`;
+    const text = recordDisplayText(data);
+    if (!text.trim()) return '';
+      return `<div class="record notice level-info" data-key="${keyAttr}"><div class="notice-label">Compaction</div><div class="plain-text">${esc(text)}</div></div>`;
   }
 
   if (kind === 'notice') {
     const level = K(data.level) || 'info';
-    const label = data.label ? `<div class="notice-label">${esc(data.label)}</div>` : '';
     const name = K(data.name);
-    const namePrefix = name && !data.label ? `<div class="notice-label">${esc(name.replace(/-/g, ' '))}</div>` : '';
+    const subject = K(data.subject);
+    const explicitLabel = data.label ? K(data.label) : '';
+    let labelText = explicitLabel || name.replace(/-/g, ' ') || subject;
+    if (!labelText && level !== 'info') labelText = level;
+    const label = labelText ? `<div class="notice-label">${esc(labelText)}</div>` : '';
+    const text = recordDisplayText(data);
+    const body = text.trim() ? `<div class="plain-text">${esc(text)}</div>` : '';
     let extra = '';
     if (Array.isArray(data.links) && data.links.length) {
       const linkHtml = data.links.map((link) => {
@@ -398,24 +466,28 @@ function renderRecord(record, callMap) {
       }).filter(Boolean).join(' ');
       if (linkHtml) extra = `<div class="notice-links">${linkHtml}</div>`;
     }
-    return `<div class="record notice level-${esc(level)}">${label}${namePrefix}<div class="plain-text">${esc(data.text ?? '')}</div>${extra}${timeHtml ? `<div class="rec-meta">${timeHtml}</div>` : ''}</div>`;
+    if (!label && !body && !extra) return '';
+      return `<div class="record notice level-${esc(level)}" data-key="${keyAttr}">${label}${body}${extra}${timeHtml ? `<div class="rec-meta">${timeHtml}</div>` : ''}</div>`;
   }
 
   if (kind === 'input') {
     const format = K(data.format);
-    return `<div class="record input"><div class="rec-meta"><span>Input${format ? ` · ${esc(format)}` : ''}</span>${timeHtml}</div><pre class="code-block">${esc(data.text ?? '')}</pre></div>`;
+    const text = recordDisplayText(data);
+    if (!text.trim()) return '';
+      return `<div class="record input" data-key="${keyAttr}"><div class="rec-meta"><span>Input${format ? ` · ${esc(format)}` : ''}</span>${timeHtml}</div><pre class="code-block">${esc(text)}</pre></div>`;
   }
 
   if (kind === 'output') {
     const name = K(data.name);
+    const text = recordDisplayText(data);
     if (name === 'handoff') {
-      return `<div class="record notice level-info"><div class="notice-label">Handoff</div><div class="plain-text">${esc(data.text ?? '')}</div>${timeHtml ? `<div class="rec-meta">${timeHtml}</div>` : ''}</div>`;
+      if (!text.trim()) return '';
+        return `<div class="record notice level-info" data-key="${keyAttr}"><div class="notice-label">Handoff</div><div class="plain-text">${esc(text)}</div>${timeHtml ? `<div class="rec-meta">${timeHtml}</div>` : ''}</div>`;
     }
     const format = K(data.format);
-    const text = String(data.text ?? '');
     const variant = name ? ` output-${name}` : '';
-    const body = text ? `<pre class="code-block">${esc(text)}</pre>` : '<div class="plain-text muted">No values.</div>';
-    return `<div class="record output${variant}"><div class="rec-meta"><span>Output${name ? ` · ${esc(name)}` : ''}${format ? ` · ${esc(format)}` : ''}</span>${timeHtml}</div>${body}</div>`;
+    const body = text.trim() ? `<pre class="code-block">${esc(text)}</pre>` : '<div class="plain-text muted">No values.</div>';
+      return `<div class="record output${variant}" data-key="${keyAttr}"><div class="rec-meta"><span>Output${name ? ` · ${esc(name)}` : ''}${format ? ` · ${esc(format)}` : ''}</span>${timeHtml}</div>${body}</div>`;
   }
 
   if (kind === 'tool-call') {
@@ -434,7 +506,7 @@ function renderRecord(record, callMap) {
     const name = data.name || data.label || call?.data?.name || call?.data?.label || 'tool';
     const status = K(data.status);
     const isError = ['error', 'failed', 'failure', 'denied', 'cancelled', 'timeout', 'aborted'].includes(status) || /error/i.test(status);
-    const text = String(data.text ?? '');
+    const text = recordDisplayText(data);
     const preview = text.split('\n')[0].slice(0, 120);
     const details = data.details ? `<details class="nested-details"><summary>Details</summary><pre class="code-block">${esc(formatJson(data.details, 6000))}</pre></details>` : '';
     return `<details class="record tool-result${isError ? ' error' : ''}" data-key="${keyAttr}"${isError ? ' open' : ''}><summary><span class="tool-badge">${isError ? '✖' : '✔'}</span><span class="tool-name">${esc(name)}</span>${status ? `<span class="chip">${esc(status)}</span>` : ''}<span class="tool-preview">${esc(preview)}</span>${timeHtml}</summary><pre class="code-block tool-output">${esc(text)}</pre>${details}</details>`;
@@ -446,9 +518,44 @@ function renderRecord(record, callMap) {
 function renderTranscriptTop() {
   const container = $('#transcript-top');
   if (!container || !state.channel) return;
-  const history = state.channel.history || {};
-  if (!history.moreP) { container.innerHTML = ''; return; }
-  container.innerHTML = `<button id="load-older-btn" class="btn small subtle" ${state.loadingOlder ? 'disabled' : ''}>${state.loadingOlder ? '<span class="spinner"></span> Loading older…' : 'Load older messages'}</button>`;
+  if (state.loadingOlder) {
+    container.innerHTML = '<div class="history-status"><span class="spinner"></span> Loading older…</div>';
+    return;
+  }
+  container.innerHTML = '';
+}
+
+function createRecordElement(html) {
+  const temp = document.createElement('div');
+  temp.innerHTML = html;
+  return temp.firstElementChild;
+}
+
+function updateRecordElement(node, newEl) {
+  if (!node || !newEl) return newEl;
+  if (node.tagName !== newEl.tagName) return newEl;
+  if (node.classList.contains('thought') && newEl.classList.contains('thought')) {
+    const oldBody = node.querySelector('.thought-body');
+    const newBody = newEl.querySelector('.thought-body');
+    if (oldBody && newBody) oldBody.innerHTML = newBody.innerHTML;
+    return node;
+  }
+  if (node.classList.contains('message') && newEl.classList.contains('message')) {
+    const oldHead = node.querySelector('.message-head');
+    const newHead = newEl.querySelector('.message-head');
+    if (oldHead && newHead) oldHead.innerHTML = newHead.innerHTML;
+    const oldBody = node.querySelector('.markdown, .plain-text');
+    const newBody = newEl.querySelector('.markdown, .plain-text');
+    if (oldBody && newBody) {
+      oldBody.className = newBody.className;
+      oldBody.innerHTML = newBody.innerHTML;
+    }
+    return node;
+  }
+  if (node.tagName === 'DETAILS' && newEl.tagName === 'DETAILS') {
+    newEl.open = node.open;
+  }
+  return newEl;
 }
 
 function renderTranscript(options = {}) {
@@ -456,22 +563,52 @@ function renderTranscript(options = {}) {
   if (!el || !state.channel) return;
   const records = currentRecordsSorted();
   renderTranscriptTop();
-  if (!records.length) {
+  const callMap = buildCallMap(records);
+  const rendered = [];
+  for (const record of records) {
+    const html = renderRecord(record, callMap);
+    if (html && html.trim()) rendered.push({ key: String(record.key), html });
+  }
+  const oldHeight = options.anchorHeight ?? el.scrollHeight;
+  const oldTop = options.anchorTop ?? el.scrollTop;
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  if (!rendered.length) {
     el.innerHTML = '<div class="transcript-empty">No messages yet. Send a message, or try a Lisp form such as <code>(help)</code>.</div>';
     return;
   }
-  const openKeys = new Set($$('#transcript details[data-key][open]', document).map((node) => node.dataset.key));
-  const callMap = buildCallMap(records);
-  const html = records.map((record) => renderRecord(record, callMap)).join('');
-  const oldHeight = options.anchorHeight ?? el.scrollHeight;
-  const oldTop = options.anchorTop ?? el.scrollTop;
-  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-  el.innerHTML = html;
-  if (openKeys.size) {
-    for (const node of $$('details[data-key]', el)) {
-      if (openKeys.has(node.dataset.key)) node.open = true;
-    }
+  const existing = new Map();
+  for (const child of Array.from(el.children)) {
+    if (child.dataset?.key) existing.set(child.dataset.key, child);
+    else if (child.classList.contains('transcript-empty')) child.remove();
   }
+  let previous = null;
+  for (const item of rendered) {
+    let node = existing.get(item.key);
+    if (node) {
+      existing.delete(item.key);
+      if (node.__recordHtml !== item.html) {
+        const newEl = createRecordElement(item.html);
+        if (newEl) {
+          const updated = updateRecordElement(node, newEl);
+          if (updated !== node) {
+            node.replaceWith(updated);
+            node = updated;
+          }
+        }
+      }
+    } else {
+      node = createRecordElement(item.html);
+    }
+    if (!node) continue;
+    node.__recordHtml = item.html;
+    if (previous === null) {
+      if (el.firstElementChild !== node) el.insertBefore(node, el.firstElementChild);
+    } else if (previous.nextElementSibling !== node) {
+      el.insertBefore(node, previous.nextElementSibling);
+    }
+    previous = node;
+  }
+  for (const node of existing.values()) node.remove();
   if (state.forceBottomNext) {
     state.forceBottomNext = false;
     el.scrollTop = el.scrollHeight;
@@ -546,26 +683,36 @@ function renderHeaderAndToolbar() {
   const agent = st['agent-name'];
   if (agent) chips.push(`<span class="chip">@${esc(agent)}</span>`);
   if (st['inbox-unread']) chips.push(`<span class="chip warning">inbox ${esc(st['inbox-unread'])} unread</span>`);
-  header.innerHTML = `
-    <div class="channel-title-row">
-      <div class="channel-title"><h1 title="${esc(title)}">${esc(title)}</h1><span class="channel-id">${esc(channelId)}</span></div>
-      <div class="channel-workspace" title="${esc(workspace)}">${esc(shortPath(workspace))}</div>
-    </div>`;
-  const chipsHtml = chips.length ? `<div class="chips">${chips.join('')}</div>` : '';
-  header.insertAdjacentHTML('beforeend', chipsHtml);
-  if (toolbar) {
-    const buttons = [
-      ['commands', '⌘ Commands'],
-      ['settings', '⚙ Settings'],
-      ['facts', '❏ Facts'],
-      ['jobs', '▶ Jobs'],
-      ['auth', '🔑 Auth'],
-      ['onboarding', '✦ Onboarding'],
-      ['resources', '▤ Resource'],
-      ['channel-actions', '⋯ Channel'],
-    ];
-    toolbar.innerHTML = buttons.map(([name, label]) => `<button class="btn small" data-dialog="${name}">${label}</button>`).join('');
-  }
+    const menuOpen = $('#channel-view')?.classList.contains('channel-menu-open');
+    const headerHtml = `
+      <div class="channel-title-row">
+        <div class="channel-title"><h1 title="${esc(title)}">${esc(title)}</h1><span class="channel-id">${esc(channelId)}</span></div>
+        <div class="channel-workspace" title="${esc(workspace)}">${esc(shortPath(workspace))}</div>
+        <button class="icon-btn channel-menu-toggle" type="button" data-channel-menu-toggle aria-label="Channel menu" aria-expanded="${menuOpen ? 'true' : 'false'}">⋯</button>
+      </div>`;
+    const chipsHtml = chips.length ? `<div class="chips">${chips.join('')}</div>` : '';
+    const fullHeaderHtml = headerHtml + chipsHtml;
+    if (header && header.__lastHtml !== fullHeaderHtml) {
+      header.innerHTML = fullHeaderHtml;
+      header.__lastHtml = fullHeaderHtml;
+    }
+    if (toolbar) {
+      const buttons = [
+        ['commands', '⌘ Commands'],
+        ['settings', '⚙ Settings'],
+        ['facts', '❏ Facts'],
+        ['jobs', '▶ Jobs'],
+        ['auth', '🔑 Auth'],
+        ['onboarding', '✦ Onboarding'],
+        ['resources', '▤ Resource'],
+        ['channel-actions', '⋯ Channel'],
+      ];
+      const toolbarHtml = buttons.map(([name, label]) => `<button class="btn small" data-dialog="${name}">${label}</button>`).join('');
+      if (toolbar.__lastHtml !== toolbarHtml) {
+        toolbar.innerHTML = toolbarHtml;
+        toolbar.__lastHtml = toolbarHtml;
+      }
+    }
 }
 
 function renderStateDetails() {
@@ -658,7 +805,11 @@ function renderActivityStrip() {
   if (q.queued || q.steering || q.applying) parts.push(`queue ${q.queued ?? 0} · steer ${q.steering ?? 0} · applying ${q.applying ?? 0}`);
   if (st['compacting-p']) parts.push('compacting context…');
   if (Number(st['live-job-count'] || 0) > 0) parts.push(`${st['live-job-count']} live job${Number(st['live-job-count']) === 1 ? '' : 's'}`);
-  if (strip) strip.innerHTML = parts.join(' · ');
+    const stripHtml = parts.join(' · ');
+    if (strip && strip.__lastHtml !== stripHtml) {
+      strip.innerHTML = stripHtml;
+      strip.__lastHtml = stripHtml;
+    }
   const stop = $('#btn-stop');
   if (stop) stop.classList.toggle('hidden', !(st['turn-token'] && turnState !== 'idle'));
   updateComposerHint();
@@ -836,51 +987,108 @@ function renderSidebar() {
   const records = state.catalogue?.records || [];
   const filter = state.sidebarFilter.trim().toLowerCase();
   const workspaces = new Map();
+  const channels = [];
+  const channelsById = new Map();
   for (const row of records) {
-    if (K(row.kind) === 'workspace' && row.path) workspaces.set(row.path, row.name || row.path);
+    const kind = K(row.kind);
+    if (kind === 'workspace' && row.path) workspaces.set(row.path, row.name || row.path);
+    if (kind === 'channel' && row['channel-id'] !== undefined && row['channel-id'] !== null) {
+      channels.push(row);
+      channelsById.set(String(row['channel-id']), row);
+    }
+  }
+  const visibleChannels = channels.filter((row) => channelMatchesFilter(row, filter));
+  const visibleIds = new Set(visibleChannels.map((row) => String(row['channel-id'])));
+  const rootCache = new Map();
+  function rootChannel(row) {
+    const id = String(row['channel-id']);
+    if (rootCache.has(id)) return rootCache.get(id);
+    let current = row;
+    const seen = new Set([id]);
+    while (current) {
+      const parentId = current.parent === undefined || current.parent === null ? null : String(current.parent);
+      const parent = parentId ? channelsById.get(parentId) : null;
+      if (!parent || seen.has(parentId)) break;
+      seen.add(parentId);
+      current = parent;
+    }
+    rootCache.set(id, current);
+    return current;
   }
   const groups = new Map();
-  for (const row of records) {
-    if (K(row.kind) !== 'channel') continue;
-    if (!channelMatchesFilter(row, filter)) continue;
-    const key = row.workspace || row.path || '(unknown workspace)';
+  const childrenByParent = new Map();
+  for (const row of visibleChannels) {
+    const root = rootChannel(row);
+    const key = root.workspace || root.path || '(unknown workspace)';
     if (!groups.has(key)) {
       const name = workspaces.get(key) || String(key).split('/').filter(Boolean).pop() || key;
-      groups.set(key, { key, name, channels: [] });
+      groups.set(key, { key, name, roots: [], count: 0, latest: 0 });
     }
-    groups.get(key).channels.push(row);
+    const group = groups.get(key);
+    group.count += 1;
+    group.latest = Math.max(group.latest, Number(row['last-activity-at'] || row['updated-at'] || 0));
+    const rowId = String(row['channel-id']);
+    const parentId = row.parent === undefined || row.parent === null ? null : String(row.parent);
+    const parent = parentId && visibleIds.has(parentId) ? channelsById.get(parentId) : null;
+    if (parent && parentId !== rowId) {
+      if (!childrenByParent.has(parentId)) childrenByParent.set(parentId, []);
+      childrenByParent.get(parentId).push(row);
+    } else {
+      group.roots.push(row);
+    }
   }
-  const sortedGroups = Array.from(groups.values()).sort((a, b) => {
-    const latest = (group) => Math.max(...group.channels.map((row) => Number(row['last-activity-at'] || row['updated-at'] || 0)));
-    return latest(b) - latest(a);
-  });
+  const sortedGroups = Array.from(groups.values()).sort((a, b) => b.latest - a.latest);
   if (!sortedGroups.length) {
     list.innerHTML = `<div class="sidebar-empty">${filter ? 'No channels match that filter.' : 'No channels yet.'}</div>`;
     return;
   }
+  const byActivity = (a, b) => Number(b['last-activity-at'] || b['updated-at'] || 0) - Number(a['last-activity-at'] || a['updated-at'] || 0);
   const html = [];
-  for (const group of sortedGroups) {
-    html.push(`<div class="sidebar-group" title="${esc(group.key)}">${esc(group.name)}</div>`);
-    group.channels.sort((a, b) => Number(b['last-activity-at'] || b['updated-at'] || 0) - Number(a['last-activity-at'] || a['updated-at'] || 0));
-    for (const row of group.channels) {
-      const channelId = row['channel-id'];
-      const active = channelId === state.activeChannelId;
-      const live = row['live-p'] === true;
-      const depth = Math.min(Number(row.depth || 0), 3);
-      const title = row.title || row.name || row['display-id'] || channelId;
-      const displayId = row['display-id'] || channelId;
-      const preview = String(row.preview || '').replace(/\s+/g, ' ').slice(0, 160);
-      const meta = [displayId, row.model, row['user-turn-count'] ? `${row['user-turn-count']} turns` : null].filter(Boolean).join(' · ');
-      html.push(`<button class="channel-item${active ? ' active' : ''}" data-channel-id="${esc(channelId)}" style="--depth:${depth}">
+  const renderChannel = (row, depth, ancestry) => {
+    const channelId = row['channel-id'];
+    const channelKey = String(channelId);
+    const active = channelId === state.activeChannelId;
+    const live = row['live-p'] === true;
+    const shownDepth = Math.min(depth, 8);
+    const title = row.title || row.name || row['display-id'] || channelId;
+    const displayId = row['display-id'] || channelId;
+    const preview = String(row.preview || '').replace(/\s+/g, ' ').slice(0, 160);
+    const meta = [displayId, row.model, row['user-turn-count'] ? `${row['user-turn-count']} turns` : null].filter(Boolean).join(' · ');
+    const children = (childrenByParent.get(channelKey) || [])
+      .filter((child) => !ancestry.has(String(child['channel-id'])))
+      .slice()
+      .sort(byActivity);
+    const hasChildren = children.length > 0;
+    const collapsed = hasChildren && !filter && state.collapsedChannels.has(channelKey);
+    const toggleHtml = hasChildren && !filter
+      ? `<button class="channel-toggle" type="button" data-channel-toggle="${esc(channelId)}" aria-expanded="${collapsed ? 'false' : 'true'}" aria-label="${collapsed ? 'Expand' : 'Collapse'} subchannels" title="${collapsed ? 'Expand' : 'Collapse'} subchannels">${collapsed ? '▸' : '▾'}</button>`
+      : '<span class="channel-toggle-spacer" aria-hidden="true"></span>';
+    html.push(`<div class="channel-row" style="--depth:${shownDepth}">
+      ${toggleHtml}
+      <button class="channel-item${active ? ' active' : ''}" data-channel-id="${esc(channelId)}" title="${esc(row['channel-path'] || title)}">
         <span class="live-dot ${live ? 'live' : ''}"></span>
         <span class="channel-item-main">
-          <span class="channel-item-title">${esc(title)}</span>
+          <span class="channel-item-title">${depth > 0 ? '<span class="channel-tree-mark">└ </span>' : ''}${esc(title)}</span>
           <span class="channel-item-meta">${esc(meta)}</span>
           ${preview ? `<span class="channel-item-preview">${esc(preview)}</span>` : ''}
         </span>
         <span class="channel-item-time">${esc(formatRelative(row['last-activity-at'] || row['updated-at']))}</span>
-      </button>`);
+      </button>
+    </div>`);
+    if (!hasChildren || collapsed) return;
+    for (const child of children) {
+      const childId = String(child['channel-id']);
+      const nextAncestry = new Set(ancestry);
+      nextAncestry.add(childId);
+      renderChannel(child, depth + 1, nextAncestry);
     }
+  };
+  for (const group of sortedGroups) {
+    const collapsed = !filter && state.collapsedGroups.has(group.key);
+    html.push(`<button class="sidebar-group" type="button" data-group-key="${esc(group.key)}" title="${esc(group.key)}" aria-expanded="${collapsed ? 'false' : 'true'}"><span class="group-mark">${collapsed ? '[+]' : '[-]'}</span><span class="group-name">${esc(group.name)}</span><span class="group-count">${group.count}</span></button>`);
+    if (collapsed) continue;
+    group.roots.sort(byActivity);
+    for (const root of group.roots) renderChannel(root, 0, new Set([String(root['channel-id'])]));
   }
   list.innerHTML = html.join('');
 }
@@ -908,26 +1116,33 @@ function setActiveChannel(snapshot) {
   };
   if (!Array.isArray(state.channel.state.interactions)) state.channel.state.interactions = [];
   for (const record of snapshot.records || []) putRecord(record);
-  state.pendingUploads = [];
-  state.interactionDetails = {};
-  state.completions = [];
-  state.completionIndex = -1;
-  state.forceBottomNext = true;
-  state.sidebarFilter = '';
-  const filter = $('#sidebar-filter'); if (filter) filter.value = '';
-  $('#welcome')?.classList.add('hidden');
-  $('#channel-view')?.classList.remove('hidden');
-  renderHeaderAndToolbar();
-  renderStateDetails();
-  renderInteractions();
-  renderAttachments();
-  renderTranscript({ force: true });
-  renderActivityStrip();
-  renderSidebar();
-  scheduleRender('header', 'transcript', 'interactions', 'details', 'sidebar');
-  loadInputHistoryQuiet();
-  closeMobileSidebar();
-}
+    state.pendingUploads = [];
+    state.interactionDetails = {};
+    state.completions = [];
+    state.completionIndex = -1;
+    state.forceBottomNext = true;
+    state.loadingOlder = false;
+    state.sidebarFilter = '';
+    const filter = $('#sidebar-filter'); if (filter) filter.value = '';
+    const narrowLayout = window.matchMedia?.('(max-width: 900px)').matches ?? window.innerWidth <= 900;
+    $('#channel-view')?.classList.toggle('channel-menu-open', !narrowLayout);
+    const composerWrap = $('.composer-wrap');
+    composerWrap?.classList.toggle('options-collapsed', narrowLayout);
+    $('#btn-composer-options')?.setAttribute('aria-expanded', narrowLayout ? 'false' : 'true');
+    $('#welcome')?.classList.add('hidden');
+    $('#channel-view')?.classList.remove('hidden');
+    renderHeaderAndToolbar();
+    renderStateDetails();
+    renderInteractions();
+    renderAttachments();
+    renderTranscript({ force: true });
+    renderActivityStrip();
+    renderSidebar();
+    scheduleRender('header', 'transcript', 'interactions', 'details', 'sidebar');
+    loadInputHistoryQuiet();
+    closeMobileSidebar();
+    autoloadHistory();
+  }
 
 function clearActiveChannel() {
   state.channel = null;
@@ -1151,9 +1366,10 @@ async function refreshInfoOnly() {
 }
 
 async function loadOlderHistory() {
-  if (!state.channel || state.loadingOlder) return;
+  if (!state.channel || state.loadingOlder) return false;
+  const channelId = state.channel.channelId;
   const history = state.channel.history || {};
-  if (!history.moreP) return;
+  if (!history.moreP) return false;
   const transcript = $('#transcript');
   const anchorHeight = transcript?.scrollHeight ?? 0;
   const anchorTop = transcript?.scrollTop ?? 0;
@@ -1161,7 +1377,12 @@ async function loadOlderHistory() {
   renderTranscriptTop();
   try {
     const result = await channelApi('history', { before: history.nextCursor, limit: 100 });
-    for (const record of result.records || []) putRecord(record);
+    if (!state.channel || state.channel.channelId !== channelId) {
+      state.loadingOlder = false;
+      return false;
+    }
+    const records = Array.isArray(result.records) ? result.records : [];
+    for (const record of records) putRecord(record);
     state.channel.history = {
       ...state.channel.history,
       moreP: Boolean(result['more-p']),
@@ -1170,11 +1391,32 @@ async function loadOlderHistory() {
     };
     state.loadingOlder = false;
     renderTranscript({ anchorHeight, anchorTop });
+    return records.length > 0;
   } catch (error) {
     state.loadingOlder = false;
     renderTranscriptTop();
     showError(error);
+    return false;
   }
+}
+
+async function autoloadHistory() {
+  if (!state.channel) return;
+  const channelId = state.channel.channelId;
+  while (state.channel?.channelId === channelId && state.channel.history?.moreP && currentRecordsSorted().length < HISTORY_MIN_RECORDS) {
+    const recordCount = state.channel.records.size;
+    const loaded = await loadOlderHistory();
+    if (!state.channel || state.channel.channelId !== channelId) break;
+    if (!loaded || state.channel.records.size <= recordCount) break;
+  }
+}
+
+function maybeLoadOlderOnScroll(el) {
+  if (!state.channel || state.loadingOlder) return;
+  const history = state.channel.history || {};
+  if (!history.moreP) return;
+  if (currentRecordsSorted().length < HISTORY_MIN_RECORDS) return;
+  if (el.scrollTop <= 120) loadOlderHistory();
 }
 
 // ---------------------------------------------------------------------------
@@ -2435,25 +2677,62 @@ function bindEvents() {
     state.sidebarFilter = event.target.value || '';
     renderSidebar();
   });
-  $('#channel-list')?.addEventListener('click', (event) => {
-    const target = event.target instanceof Element ? event.target.closest('[data-channel-id]') : null;
-    if (!target) return;
-    const channelId = target.dataset.channelId;
-    if (channelId === state.activeChannelId) { closeMobileSidebar(); return; }
-    closeMobileSidebar();
-    openChannel({ channel: channelId }).catch(() => {});
-  });
+    $('#channel-list')?.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+        if (!target) return;
+        const channelToggle = target.closest('[data-channel-toggle]');
+        if (channelToggle) {
+          const channelId = channelToggle.dataset.channelToggle;
+          if (!channelId) return;
+          if (state.collapsedChannels.has(channelId)) state.collapsedChannels.delete(channelId);
+          else state.collapsedChannels.add(channelId);
+          try { localStorage.setItem('autolith.collapsedChannels', JSON.stringify([...state.collapsedChannels])); } catch { /* ignore */ }
+          renderSidebar();
+          return;
+        }
+        const groupButton = target.closest('[data-group-key]');
+      if (groupButton) {
+        const key = groupButton.dataset.groupKey;
+        if (!key) return;
+        if (state.collapsedGroups.has(key)) state.collapsedGroups.delete(key);
+        else state.collapsedGroups.add(key);
+        try { localStorage.setItem('autolith.collapsedGroups', JSON.stringify([...state.collapsedGroups])); } catch { /* ignore */ }
+        renderSidebar();
+        return;
+      }
+      const channelButton = target.closest('[data-channel-id]');
+      if (!channelButton) return;
+      const channelId = channelButton.dataset.channelId;
+      if (channelId === state.activeChannelId) { closeMobileSidebar(); return; }
+      closeMobileSidebar();
+      openChannel({ channel: channelId }).catch(() => {});
+    });
 
   document.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     if (!target.closest('#modal-root')) {
-      const dialogButton = target.closest('[data-dialog]');
-      if (dialogButton) {
-        if (!state.channel && ['settings', 'facts', 'jobs', 'commands', 'auth', 'onboarding', 'resources', 'channel-actions'].includes(dialogButton.dataset.dialog)) {
-          toast('Open a channel first.', 'warning', 2400);
-          return;
+      const channelMenuToggle = target.closest('[data-channel-menu-toggle]');
+      if (channelMenuToggle) {
+        const view = $('#channel-view');
+        const open = view?.classList.toggle('channel-menu-open');
+        channelMenuToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        return;
+      }
+        const composerWrap = $('.composer-wrap');
+        if (composerWrap && !composerWrap.classList.contains('options-collapsed') && !target.closest('#composer-options') && !target.closest('#btn-composer-options')) {
+          composerWrap.classList.add('options-collapsed');
+          $('#btn-composer-options')?.setAttribute('aria-expanded', 'false');
         }
+        const dialogButton = target.closest('[data-dialog]');
+        if (dialogButton) {
+          if (!state.channel && ['settings', 'facts', 'jobs', 'commands', 'auth', 'onboarding', 'resources', 'channel-actions'].includes(dialogButton.dataset.dialog)) {
+            toast('Open a channel first.', 'warning', 2400);
+            return;
+          }
+          $('#channel-view')?.classList.remove('channel-menu-open');
+          $('.composer-wrap')?.classList.add('options-collapsed');
+          $('#btn-composer-options')?.setAttribute('aria-expanded', 'false');
         openDialog(dialogButton.dataset.dialog);
         return;
       }
@@ -2482,9 +2761,17 @@ function bindEvents() {
     }
   });
 
-  $('#transcript-top')?.addEventListener('click', (event) => {
-    if (event.target instanceof Element && event.target.closest('#load-older-btn')) loadOlderHistory();
-  });
+    const transcriptEl = $('#transcript');
+    let scrollLoadQueued = false;
+    transcriptEl?.addEventListener('scroll', () => {
+      if (scrollLoadQueued) return;
+      if (transcriptEl.scrollTop > 120) return;
+      scrollLoadQueued = true;
+      requestAnimationFrame(() => {
+        scrollLoadQueued = false;
+        maybeLoadOlderOnScroll(transcriptEl);
+      });
+    }, { passive: true });
 
   $('#interaction-panel')?.addEventListener('click', async (event) => {
     const target = event.target instanceof Element ? event.target : null;
@@ -2557,9 +2844,15 @@ function bindEvents() {
     }
   });
 
-  $('#btn-send')?.addEventListener('click', submitComposer);
-  $('#btn-stop')?.addEventListener('click', stopActiveTurn);
-  $('#btn-attach')?.addEventListener('click', () => $('#file-input')?.click());
+    $('#btn-send')?.addEventListener('click', submitComposer);
+    $('#btn-stop')?.addEventListener('click', stopActiveTurn);
+    $('#btn-composer-options')?.addEventListener('click', (event) => {
+      const wrap = event.currentTarget.closest('.composer-wrap');
+      if (!wrap) return;
+      const collapsed = wrap.classList.toggle('options-collapsed');
+      event.currentTarget.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+    $('#btn-attach')?.addEventListener('click', () => $('#file-input')?.click());
   $('#file-input')?.addEventListener('change', async (event) => {
     const input = event.target;
     const files = Array.from(input.files || []);
@@ -2593,13 +2886,25 @@ function bindEvents() {
   modalRoot?.addEventListener('submit', handleDialogSubmit);
   modalRoot?.addEventListener('input', handleDialogInput);
 
-  document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (state.dialog) { closeDialog(); return; }
-    const popup = $('#completion-popup');
-    if (popup && !popup.classList.contains('hidden')) { hideCompletions(); return; }
-    if (document.body.classList.contains('sidebar-open')) closeMobileSidebar();
-  });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (state.dialog) { closeDialog(); return; }
+      const popup = $('#completion-popup');
+      if (popup && !popup.classList.contains('hidden')) { hideCompletions(); return; }
+      const composerWrap = $('.composer-wrap');
+      if (composerWrap && !composerWrap.classList.contains('options-collapsed')) {
+        composerWrap.classList.add('options-collapsed');
+        $('#btn-composer-options')?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      const channelView = $('#channel-view');
+      if (channelView?.classList.contains('channel-menu-open')) {
+        channelView.classList.remove('channel-menu-open');
+        $('[data-channel-menu-toggle]')?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      if (document.body.classList.contains('sidebar-open')) closeMobileSidebar();
+    });
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) {

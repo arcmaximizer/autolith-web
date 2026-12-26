@@ -1,4 +1,4 @@
-const CACHE = 'autolith-web-v1';
+const CACHE = 'autolith-web-v7';
 const SHELL = [
   '/',
   '/index.html',
